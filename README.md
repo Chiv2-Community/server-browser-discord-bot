@@ -1,5 +1,11 @@
 # server-browser-discord-bot
-Loads a server list from a remote server and posts a single message to discord. Keeps the message updated
+Posts one Discord message per live server registration and a refresh timestamp.
+
+Run one instance per channel. The bot needs View Channel, Read Message History,
+Send Messages, and Embed Links. On startup it reads the channel history, reuses
+its posts by server ID, and removes its duplicate and expired listings. Older
+listings without IDs are replaced on the first successful refresh. Other users'
+messages are preserved.
 
 ## Running
 

@@ -1,4 +1,4 @@
-FROM python:3.10-slim-bullseye
+FROM python:3.10-slim-bookworm
 
 ARG ENV
 
@@ -9,19 +9,15 @@ ENV ENV=${ENV} \
   PIP_NO_CACHE_DIR=off \
   PIP_DISABLE_PIP_VERSION_CHECK=on \
   PIP_DEFAULT_TIMEOUT=100 \
-  POETRY_VERSION=1.5.1
+  POETRY_VIRTUALENVS_IN_PROJECT=true
 
-RUN apt-get update
-RUN apt-get install python3-pip python3 curl -y
-RUN pip3 install poetry
+RUN pip install poetry==2.2.1
 
 WORKDIR /code
 COPY poetry.lock pyproject.toml /code/
 
-# Creating folders, and files for a project:
-COPY . /code
+RUN poetry install --only main --no-root --no-interaction --no-ansi
 
-RUN poetry config virtualenvs.create false \
-  && poetry install --no-dev --no-interaction --no-ansi
+COPY src /code/src
 
-ENTRYPOINT ["poetry", "run", "python3", "src/server_browser_discord_bot/main.py"]
+ENTRYPOINT ["/code/.venv/bin/python", "src/server_browser_discord_bot/main.py"]
