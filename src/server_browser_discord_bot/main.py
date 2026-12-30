@@ -1,13 +1,14 @@
 import argparse
-import asyncio
 import colorsys
 import logging
 import re
 import time
+from contextlib import suppress
 
 import discord
-import requests
 from discord.ext import tasks
+from server_browser_client import AsyncClient
+from server_browser_models.models import ServerListingItem, ServerListResponse
 
 log = logging.getLogger(__name__)
 PUBLIC = ":globe_with_meridians: "
@@ -15,147 +16,121 @@ PRIVATE = ":closed_lock_with_key: "
 SERVER_ID = "Server ID: "
 
 
-def fetch_servers(url: str) -> dict[str, dict]:
-    response = requests.get(url, timeout=10)
-    response.raise_for_status()
-    servers = response.json()["servers"]
-    if not isinstance(servers, list):
-        raise ValueError("Missing server list")
-    return {server["unique_id"]: server for server in servers}
-
-
-def server_embed(server: dict) -> discord.Embed:
-    prefix = PRIVATE if server.get("password_protected") else PUBLIC
-    title = (prefix + server["name"])[:256]
+def server_embed(server: ServerListingItem) -> discord.Embed:
+    prefix = PRIVATE if server.password_protected else PUBLIC
+    title = (prefix + server.name)[:256]
     rgb = colorsys.hsv_to_rgb(hash(title) % 360 / 360, 1, 1)
     embed = discord.Embed(
         title=title,
-        description=server["description"][:4096],
+        description=server.description[:4096],
         color=discord.Color.from_rgb(*(int(c * 255) for c in rgb)),
     )
-    embed.add_field(name="Map", value=server["current_map"][:256])
-    embed.add_field(
-        name="Players", value=f"{server['player_count']} / {server['max_players']}"
-    )
-    mods = ", ".join(f"{m['name']} {m['version']}" for m in server.get("mods", []))
+    embed.add_field(name="Map", value=server.current_map[:256])
+    embed.add_field(name="Players", value=f"{server.player_count} / {server.max_players}")
+    mods = ", ".join(f"{m.name} {m.version}" for m in server.mods)
     if mods:
         embed.add_field(name="Mods", value=mods[:1024], inline=False)
-    embed.set_footer(text=SERVER_ID + server["unique_id"])
+    embed.set_footer(text=SERVER_ID + server.unique_id)
     return embed
 
 
 class Listings:
     def __init__(self) -> None:
-        self.posts: dict[str, discord.Message] = {}
-        self.timestamp: discord.Message | None = None
+        self.posts: dict[str | None, discord.Message] = {}
+        self.obsolete: list[discord.Message] = []
         self.rescan = True
 
     async def recover(self, channel: discord.TextChannel, bot_id: int) -> None:
         # Newest first. Finish reading history before removing any duplicates.
-        posts: dict[str, discord.Message] = {}
-        timestamp = None
+        posts: dict[str | None, discord.Message] = {}
         obsolete = []
         async for message in channel.history(limit=None):
             if message.author.id != bot_id:
                 continue
+            key: str | None
             if re.fullmatch(r"Last updated: <t:\d+:t>", message.content):
-                if timestamp is None:
-                    timestamp = message
-                else:
-                    obsolete.append(message)
+                key = None
             elif len(message.embeds) == 1:
                 embed = message.embeds[0]
                 footer = embed.footer.text or ""
                 if footer.startswith(SERVER_ID):
                     key = footer.removeprefix(SERVER_ID)
-                    if key in posts:
-                        obsolete.append(message)
-                    else:
-                        posts[key] = message
                 elif (embed.title or "").startswith((PUBLIC, PRIVATE)) and [
                     field.name for field in embed.fields[:2]
                 ] == ["Map", "Players"]:
                     # Older releases did not store a registration ID.
                     obsolete.append(message)
-        self.rescan = False
-        for message in obsolete:
-            try:
-                await self.delete(message)
-            except discord.HTTPException:
-                self.rescan = True
-                log.exception("Could not remove duplicate post %s", message.id)
+                    continue
+                else:
+                    continue
+            else:
+                continue
+            if key in posts:
+                obsolete.append(message)
+            else:
+                posts[key] = message
         self.posts = posts
-        self.timestamp = timestamp
-
-    @staticmethod
-    async def delete(message: discord.Message) -> None:
-        try:
-            await message.delete()
-        except discord.NotFound:
-            pass
+        self.obsolete = obsolete
+        self.rescan = False
 
     async def update(
-        self, channel: discord.TextChannel, bot_id: int, servers: dict[str, dict]
+        self, channel: discord.TextChannel, bot_id: int, listing: ServerListResponse
     ) -> None:
         if self.rescan:
             await self.recover(channel, bot_id)
 
-        visible = {
-            key: server
-            for key, server in servers.items()
-            if server.get("current_map") != "Unknown"
+        # None identifies the channel's single timestamp message.
+        visible: dict[str | None, discord.Embed | None] = {
+            server.unique_id: server_embed(server)
+            for server in listing.servers
+            if server.current_map != "Unknown"
         }
-        for key in self.posts.keys() - visible.keys():
+        visible[None] = None
+        self.obsolete.extend(self.posts.pop(k) for k in self.posts.keys() - visible.keys())
+        pending, self.obsolete = self.obsolete, []
+        for message in pending:
             try:
-                await self.delete(self.posts[key])
-                del self.posts[key]
-            except discord.HTTPException:
-                log.exception("Could not remove expired registration %s", key)
+                with suppress(discord.NotFound):
+                    await message.delete()
+            except (discord.HTTPException, OSError):
+                self.obsolete.append(message)
+                log.exception("Could not remove post %s", message.id)
 
-        for key, server in visible.items():
+        for key, embed in visible.items():
+            content = None if embed else f"Last updated: <t:{int(time.time())}:t>"
             try:
-                embed = server_embed(server)
                 if key in self.posts:
-                    try:
-                        self.posts[key] = await self.posts[key].edit(embed=embed)
+                    with suppress(discord.NotFound):
+                        self.posts[key] = await self.posts[key].edit(content=content, embed=embed)
                         continue
-                    except discord.NotFound:
-                        del self.posts[key]
-                # A lost response can mean Discord accepted the post. Recover
-                # from history before attempting another send for this ID.
-                try:
+                    del self.posts[key]
+                if embed is None:
+                    self.posts[key] = await channel.send(content=content, silent=True)
+                else:
                     self.posts[key] = await channel.send(embed=embed, silent=True)
-                except Exception:
+            except Exception:
+                # Discord may have accepted a send before the connection failed.
+                if key not in self.posts:
                     self.rescan = True
-                    raise
-            except (KeyError, TypeError, ValueError, discord.HTTPException, OSError):
-                log.exception("Could not update registration %s", key)
-
-        content = f"Last updated: <t:{int(time.time())}:t>"
-        if self.timestamp is not None:
-            try:
-                self.timestamp = await self.timestamp.edit(content=content)
-                return
-            except discord.NotFound:
-                self.timestamp = None
-        try:
-            self.timestamp = await channel.send(content=content, silent=True)
-        except Exception:
-            self.rescan = True
-            raise
+                log.exception("Could not update post %s", key)
 
 
 class BrowserClient(discord.Client):
     def __init__(self, channel_id: int, url: str, interval: int):
         super().__init__(intents=discord.Intents.default())
         self.channel_id = channel_id
-        self.url = url
+        self.api = AsyncClient(url)
         self.listings = Listings()
         self.refresh.change_interval(seconds=interval)
 
     async def setup_hook(self) -> None:
         # on_ready can run more than once after gateway reconnects.
         self.refresh.start()
+
+    async def close(self) -> None:
+        self.refresh.cancel()
+        await self.api.aclose()
+        await super().close()
 
     @tasks.loop(seconds=5)
     async def refresh(self) -> None:
@@ -165,8 +140,11 @@ class BrowserClient(discord.Client):
             log.error("Cannot access text channel %s", self.channel_id)
             return
         try:
-            servers = await asyncio.to_thread(fetch_servers, self.url)
-            await self.listings.update(channel, self.user.id, servers)
+            response = await self.api.get_servers()
+            if not isinstance(response.body, ServerListResponse):
+                log.warning("Server browser returned HTTP %s", response.status)
+                return
+            await self.listings.update(channel, self.user.id, response.body)
         except Exception:
             log.exception("Server list refresh failed")
 
@@ -182,6 +160,9 @@ if __name__ == "__main__":
     if args.update_interval <= 0:
         parser.error("--update-interval must be positive")
     scheme = "https" if args.api_host == "servers.polehammer.net" else "http"
-    BrowserClient(
-        args.channel, f"{scheme}://{args.api_host}{args.api_path}", args.update_interval
-    ).run(args.token)
+    if not args.api_path.endswith("/api/v1/servers"):
+        parser.error("--api-path must end in /api/v1/servers")
+    prefix = args.api_path.removesuffix("/api/v1/servers")
+    BrowserClient(args.channel, f"{scheme}://{args.api_host}{prefix}", args.update_interval).run(
+        args.token
+    )

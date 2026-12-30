@@ -10,11 +10,8 @@ packages = [{include = "server_browser_discord_bot", from="src/"}]
 [tool.poetry.dependencies]
 python = "^3.10"
 discord-py = "^2.3.1"
-argparse = "^1.4.0"
-requests = "^2.31.0"
-tabulate = {extras = ["widechars"], version = "^0.9.0"}
-types-requests = "^2.31.0.2"
-types-tabulate = "^0.9.0.3"
+server-browser-client = {url = "https://github.com/Chiv2-Community/C2ServerBrowserBackend/releases/download/v1.2.3/server_browser_client-1.0.0-py3-none-any.whl"}
+server-browser-models = {url = "https://github.com/Chiv2-Community/C2ServerBrowserBackend/releases/download/v1.2.3/server_browser_models-1.0.0-py3-none-any.whl"}
 
 [tool.poetry.group.dev.dependencies]
 black = "^23.3.0"

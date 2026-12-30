@@ -7,6 +7,10 @@ its posts by server ID, and removes its duplicate and expired listings. Older
 listings without IDs are replaced on the first successful refresh. Other users'
 messages are preserved.
 
+The bot uses the [published Python client and models](https://github.com/Chiv2-Community/C2ServerBrowserBackend/releases/tag/v1.2.3)
+for `GET /api/v1/servers`. For a reverse proxy, `--api-path` may include a
+prefix, for example `/browser/api/v1/servers`.
+
 ## Running
 
 run with docker:

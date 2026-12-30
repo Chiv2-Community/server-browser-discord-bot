@@ -1,13 +1,19 @@
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock
 
 import discord
+from server_browser_models.models import Chivalry2Ports, ServerListResponse, ServerResponse
 
-from server_browser_discord_bot.main import Listings, fetch_servers, server_embed
+from server_browser_discord_bot.main import Listings, server_embed
 
 
 def server(key):
-    return dict(
+    return ServerResponse(
+        ports=Chivalry2Ports(game=7777, ping=3075, a2s=7071),
+        last_heartbeat=1.0,
+        is_verified=False,
+        password_protected=False,
+        mods=[],
         unique_id=key,
         name="Ranked duels",
         current_map="FFA",
@@ -46,22 +52,19 @@ class ListingsTests(IsolatedAsyncioTestCase):
         self.channel = Mock(history=history, send=AsyncMock(side_effect=send))
 
     async def update(self, *keys):
-        await self.listings.update(self.channel, 1, {key: server(key) for key in keys})
+        listing = ServerListResponse(servers=[server(key) for key in keys])
+        await self.listings.update(self.channel, 1, listing)
 
     async def test_failed_edit_does_not_accumulate_old_registrations(self):
         await self.update("other", "old")
         other = self.listings.posts["other"]
-        other.edit.side_effect = discord.Forbidden(
-            Mock(status=403, reason="denied"), "denied"
-        )
+        other.edit.side_effect = discord.Forbidden(Mock(status=403, reason="denied"), "denied")
         with self.assertLogs(level="ERROR"):
-            for key in ("new", "newer", "latest"):
-                previous = next(
-                    p for k, p in self.listings.posts.items() if k != "other"
-                )
+            for old, key in (("old", "new"), ("new", "latest")):
+                previous = self.listings.posts[old]
                 await self.update("other", key)
                 previous.delete.assert_awaited_once()
-                self.assertEqual(set(self.listings.posts), {"other", key})
+                self.assertEqual(set(self.listings.posts), {"other", key, None})
 
     async def test_recover_duplicates_legacy_and_unrelated_messages(self):
         embed = server_embed(server("live"))
@@ -80,7 +83,7 @@ class ListingsTests(IsolatedAsyncioTestCase):
         await self.update("live")
         missing = discord.NotFound(Mock(status=404, reason="missing"), "missing")
         self.listings.posts["live"].edit.side_effect = missing
-        self.listings.timestamp.edit.side_effect = missing
+        self.listings.posts[None].edit.side_effect = missing
         await self.update("live")
         await self.update("live")
         self.assertEqual(self.channel.send.await_count, 4)
@@ -98,14 +101,18 @@ class ListingsTests(IsolatedAsyncioTestCase):
 
     async def test_empty_snapshot_removes_all_listings(self):
         await self.update("one", "two")
-        posts = list(self.listings.posts.values())
+        posts = [self.listings.posts[key] for key in ("one", "two")]
         await self.update()
         for post in posts:
             post.delete.assert_awaited_once()
-        self.assertFalse(self.listings.posts)
+        self.assertEqual(set(self.listings.posts), {None})
 
-    @patch("server_browser_discord_bot.main.requests.get")
-    def test_invalid_snapshot_does_not_become_empty_list(self, get):
-        get.return_value.json.return_value = {"servers": {}}
-        with self.assertRaises(ValueError):
-            fetch_servers("https://example.test")
+    async def test_failed_deletion_is_retried_without_blocking_replacement(self):
+        await self.update("old")
+        old = self.listings.posts["old"]
+        old.delete.side_effect = [TimeoutError(), None]
+        with self.assertLogs(level="ERROR"):
+            await self.update("new")
+        self.assertIn("new", self.listings.posts)
+        await self.update("new")
+        self.assertEqual(old.delete.await_count, 2)
