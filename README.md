@@ -15,7 +15,7 @@ prefix, for example `/browser/api/v1/servers`.
 
 run with docker:
 ```
-docker run -it -d jacoby6000/chivalry2-unofficial-server-browser-discord-bot:latest \
+docker run -it -d ghcr.io/chiv2-community/server-browser-discord-bot:latest \
   --token $YOUR_BOT_TOKEN \
   --channel $YOUR_CHANNEL_ID
 ```
