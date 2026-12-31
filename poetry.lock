@@ -1120,30 +1120,30 @@ files = [
 
 [[package]]
 name = "server-browser-client"
-version = "1.0.0"
+version = "1.4.1"
 description = "Generated synchronous and asynchronous server browser HTTPX clients"
 optional = false
 python-versions = ">=3.10"
 files = [
-    {file = "server_browser_client-1.0.0-py3-none-any.whl", hash = "sha256:441fa994cb19f21b47293ac2eff494a9097ad2aa458b44966657102f22bd2f95"},
+    {file = "server_browser_client-1.4.1-py3-none-any.whl", hash = "sha256:3d8e8294ddbb623613a58f49b5c8ab0d24070128c7eb80e2d8f0d3fc82ae89bd"},
 ]
 
 [package.dependencies]
 httpx = ">=0.28,<1"
-server-browser-models = "1.0.0"
+server-browser-models = "1.4.1"
 
 [package.source]
 type = "url"
-url = "https://github.com/Chiv2-Community/C2ServerBrowserBackend/releases/download/v1.2.3/server_browser_client-1.0.0-py3-none-any.whl"
+url = "https://github.com/Chiv2-Community/C2ServerBrowserBackend/releases/download/v1.4.1/server_browser_client-1.4.1-py3-none-any.whl"
 
 [[package]]
 name = "server-browser-models"
-version = "1.0.0"
+version = "1.4.1"
 description = "Generated server browser models and authoritative contract"
 optional = false
 python-versions = ">=3.10"
 files = [
-    {file = "server_browser_models-1.0.0-py3-none-any.whl", hash = "sha256:4bd62e76b86ce7b4501785ae2f615e0c749256142f37de402db618794afb4429"},
+    {file = "server_browser_models-1.4.1-py3-none-any.whl", hash = "sha256:c618ed7c7f4d3f188da19c2f1abbc9385521ea9467badced2a2977d1d42f6f97"},
 ]
 
 [package.dependencies]
@@ -1152,7 +1152,7 @@ pydantic = ">=2.10,<3"
 
 [package.source]
 type = "url"
-url = "https://github.com/Chiv2-Community/C2ServerBrowserBackend/releases/download/v1.2.3/server_browser_models-1.0.0-py3-none-any.whl"
+url = "https://github.com/Chiv2-Community/C2ServerBrowserBackend/releases/download/v1.4.1/server_browser_models-1.4.1-py3-none-any.whl"
 
 [[package]]
 name = "six"
@@ -1291,4 +1291,4 @@ multidict = ">=4.0"
 [metadata]
 lock-version = "2.0"
 python-versions = "^3.10"
-content-hash = "4fb1ee8275747e7986d8936c6a618b82717719bf6e09cacf4f82b13c2a2a31df"
+content-hash = "5d224ee3a0ed2504d41ecf092abd5d14f43a90e34166b7ef705f4de38e1948d0"
