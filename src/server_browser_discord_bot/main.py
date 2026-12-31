@@ -1,5 +1,4 @@
 import argparse
-import colorsys
 import logging
 import re
 import time
@@ -19,11 +18,10 @@ SERVER_ID = "Server ID: "
 def server_embed(server: ServerListingItem) -> discord.Embed:
     prefix = PRIVATE if server.password_protected else PUBLIC
     title = (prefix + server.name)[:256]
-    rgb = colorsys.hsv_to_rgb(hash(title) % 360 / 360, 1, 1)
     embed = discord.Embed(
         title=title,
         description=server.description[:4096],
-        color=discord.Color.from_rgb(*(int(c * 255) for c in rgb)),
+        color=discord.Color.from_hsv(hash(title) % 360 / 360, 1, 1),
     )
     embed.add_field(name="Map", value=server.current_map[:256])
     embed.add_field(name="Players", value=f"{server.player_count} / {server.max_players}")
@@ -35,83 +33,67 @@ def server_embed(server: ServerListingItem) -> discord.Embed:
 
 
 class Listings:
-    def __init__(self) -> None:
-        self.posts: dict[str | None, discord.Message] = {}
-        self.obsolete: list[discord.Message] = []
-        self.rescan = True
-
-    async def recover(self, channel: discord.TextChannel, bot_id: int) -> None:
-        # Newest first. Finish reading history before removing any duplicates.
-        posts: dict[str | None, discord.Message] = {}
-        obsolete = []
-        async for message in channel.history(limit=None):
-            if message.author.id != bot_id:
-                continue
-            key: str | None
-            if re.fullmatch(r"Last updated: <t:\d+:t>", message.content):
-                key = None
-            elif len(message.embeds) == 1:
-                embed = message.embeds[0]
-                footer = embed.footer.text or ""
-                if footer.startswith(SERVER_ID):
-                    key = footer.removeprefix(SERVER_ID)
-                elif (embed.title or "").startswith((PUBLIC, PRIVATE)) and [
-                    field.name for field in embed.fields[:2]
-                ] == ["Map", "Players"]:
-                    # Older releases did not store a registration ID.
-                    obsolete.append(message)
-                    continue
-                else:
-                    continue
-            else:
-                continue
-            if key in posts:
-                obsolete.append(message)
-            else:
-                posts[key] = message
-        self.posts = posts
-        self.obsolete = obsolete
-        self.rescan = False
+    posts: dict[str | None, discord.Message] | None = None
 
     async def update(
         self, channel: discord.TextChannel, bot_id: int, listing: ServerListResponse
     ) -> None:
-        if self.rescan:
-            await self.recover(channel, bot_id)
+        # None identifies the timestamp. Only the newest post for each key survives.
+        posts = self.posts
+        obsolete = []
+        if posts is None:
+            posts = {}
+            async for post in channel.history(limit=None):
+                if post.author.id != bot_id:
+                    continue
+                key: str | None = None
+                if not re.fullmatch(r"Last updated: <t:\d+:t>", post.content):
+                    if len(post.embeds) != 1:
+                        continue
+                    embed = post.embeds[0]
+                    if not (embed.title or "").startswith((PUBLIC, PRIVATE)):
+                        continue
+                    if [f.name for f in embed.fields[:2]] != ["Map", "Players"]:
+                        continue
+                    # Legacy posts have no footer and cannot match a live registration.
+                    key = embed.footer.text or ""
+                if key in posts:
+                    obsolete.append(post)
+                else:
+                    posts[key] = post
 
-        # None identifies the channel's single timestamp message.
         visible: dict[str | None, discord.Embed | None] = {
-            server.unique_id: server_embed(server)
+            SERVER_ID + server.unique_id: server_embed(server)
             for server in listing.servers
             if server.current_map != "Unknown"
         }
         visible[None] = None
-        self.obsolete.extend(self.posts.pop(k) for k in self.posts.keys() - visible.keys())
-        pending, self.obsolete = self.obsolete, []
-        for message in pending:
+        self.posts = posts
+        obsolete.extend(posts.pop(k) for k in posts.keys() - visible.keys())
+        for message in obsolete:
             try:
                 with suppress(discord.NotFound):
                     await message.delete()
-            except (discord.HTTPException, OSError):
-                self.obsolete.append(message)
+            except Exception:
+                self.posts = None
                 log.exception("Could not remove post %s", message.id)
 
-        for key, embed in visible.items():
-            content = None if embed else f"Last updated: <t:{int(time.time())}:t>"
+        for key, body in visible.items():
+            content = None if body else f"Last updated: <t:{int(time.time())}:t>"
             try:
-                if key in self.posts:
+                if key in posts:
                     with suppress(discord.NotFound):
-                        self.posts[key] = await self.posts[key].edit(content=content, embed=embed)
+                        posts[key] = await posts[key].edit(content=content, embed=body)
                         continue
-                    del self.posts[key]
-                if embed is None:
-                    self.posts[key] = await channel.send(content=content, silent=True)
+                    del posts[key]
+                if body is None:
+                    posts[key] = await channel.send(content=content, silent=True)
                 else:
-                    self.posts[key] = await channel.send(embed=embed, silent=True)
+                    posts[key] = await channel.send(embed=body, silent=True)
             except Exception:
                 # Discord may have accepted a send before the connection failed.
-                if key not in self.posts:
-                    self.rescan = True
+                if key not in posts:
+                    self.posts = None
                 log.exception("Could not update post %s", key)
 
 
